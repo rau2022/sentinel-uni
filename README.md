@@ -1,149 +1,178 @@
-# SentinelUNI · Mini-SOC orientado a eventos
+# 🛡️ SentinelUNI — Mini-SOC universitario
 
-Proyecto del curso **CBS36-M Desarrollo de Aplicaciones Web (UNI)**. Aplicación web para reportar y
-gestionar incidentes de seguridad, construida con la arquitectura full stack del curso:
+[![CI](https://github.com/rau2022/sentinel-uni/actions/workflows/ci.yml/badge.svg)](https://github.com/rau2022/sentinel-uni/actions/workflows/ci.yml)
 
-```
-Frontend (React + Webpack 5 Module Federation, PWA, React Native)
-   ──TLS──▶ WAF (ModSecurity + OWASP Core Rule Set)
-   ──TLS──▶ API Gateway (Traefik: JWT, rate limiting, logging, métricas, trazas)
-   → Backend (User Service en NestJS · Incident Service en Go)
-   ──TLS──▶ Event Bus (NATS JetStream)
-   → Event Consumers (Triage, Notification, Audit en Go)
-   ──TLS──▶ Datos (PostgreSQL · Redis · MongoDB · S3)
-   + Identidad: Keycloak (OpenID Connect, JWT firmados con RS256)
-   + Plataforma: Docker · Kubernetes · OpenTelemetry · Prometheus · Grafana · GitHub Actions
-```
+> Plataforma para **reportar, clasificar y dar seguimiento a incidentes de seguridad** en la UNI. Tiene app web y app móvil, microservicios orientados a eventos, identidad centralizada con Keycloak, observabilidad completa y despliegue en Kubernetes.
 
-- Correspondencia con la arquitectura del curso: [`docs/MIGRACION.md`](docs/MIGRACION.md).
-- **Seguridad (punto 7 del curso: WAF, TLS y Keycloak)** y cómo comprobarla: [`docs/SEGURIDAD.md`](docs/SEGURIDAD.md).
+**Curso:** CBS36-M Desarrollo de Aplicaciones Web — Universidad Nacional de Ingeniería
 
-## Requisitos
+![Panel principal de SentinelUNI](docs/capturas/01_dashboard.png)
 
-- **Docker Desktop** (o Docker Engine + Compose v2) con unos 7 GB de RAM libres.
-- Solo para desarrollo sin Docker: Node.js 22 y Go 1.23.
+---
 
-## Cómo ejecutarlo
+## 🎯 ¿De qué trata?
 
-```bash
-cp .env.example .env            # en Windows: copy .env.example .env   — luego cambia los secretos
-docker compose up -d --build    # la primera vez tarda varios minutos (descarga y compila todo)
-```
+En una universidad, los incidentes de seguridad (phishing, equipos comprometidos, accesos indebidos) suelen reportarse por correo o en persona, y se pierden. **SentinelUNI** centraliza ese proceso como un pequeño **SOC (Security Operations Center)**:
 
-Abre **https://localhost**: la aplicación te lleva a la pantalla de login de **Keycloak**. Usuarios:
+1. Cualquier usuario **reporta un incidente** desde la web o desde la app móvil, con evidencias como fotos o archivos.
+2. El sistema lo **clasifica automáticamente** por severidad (triage) y **notifica** a los analistas.
+3. Los analistas lo **gestionan**, y cada acción queda en una **bitácora de auditoría**.
+4. La salud del sistema se monitorea con **métricas y trazas** en tiempo real.
 
-| Usuario | Contraseña | Rol | Qué puede hacer |
-|---|---|---|---|
-| `analista` | `analista123` | Analista | Ver todo, cambiar estados, ver avisos y bitácora |
-| `admin` | `admin123` | Administrador | Igual que el analista |
-| `usuario` | `usuario123` | Reportante | Reportar y ver **solo sus** incidentes |
+---
 
-### Certificado HTTPS
+## 🖥️ Así se ve
 
-El contenedor `certs-init` crea una **CA interna** y los certificados TLS de cada servidor (WAF, Traefik,
-Keycloak, NATS, PostgreSQL). El navegador muestra una advertencia porque no conoce esa CA: acéptala, o
-instala la CA en Windows para que el candado salga en verde y la **PWA** pueda instalarse
-(pasos en [`docs/SEGURIDAD.md`](docs/SEGURIDAD.md#confiar-en-la-ca-interna-opcional)).
-
-### Paneles (solo en tu máquina)
-
-| Panel | URL |
+| Inicio de sesión (Keycloak) | Panel de amenazas |
 |---|---|
-| Aplicación (a través del WAF y el API Gateway) | https://localhost |
-| Consola de Keycloak (usuario `kcadmin`, contraseña de `.env`) | https://localhost/auth/admin |
-| Dashboard de Traefik | http://localhost:8081 |
-| Grafana (usuario `admin`, contraseña de `.env`) | http://localhost:3001 |
-| Prometheus | http://localhost:9090 |
-| Jaeger (trazas OpenTelemetry) | http://localhost:16686 |
-| Explorador de SeaweedFS (Object Storage S3) | http://localhost:9001 |
-| Monitoreo de NATS | http://localhost:8222 |
+| ![Login](docs/capturas/02_login.png) | ![Dashboard](docs/capturas/01_dashboard.png) |
 
-## Estructura
+| Reporte de incidente | Bitácora de auditoría |
+|---|---|
+| ![Reportar](docs/capturas/03_reportar.png) | ![Auditoría](docs/capturas/04_auditoria.png) |
 
+**App móvil (Android / iOS)**
+
+<p align="center">
+  <img src="docs/capturas/05_movil_inicio.png" width="240" alt="Móvil - inicio">
+  &nbsp;&nbsp;
+  <img src="docs/capturas/06_movil_reportar.png" width="240" alt="Móvil - reportar">
+</p>
+
+**Observabilidad (Grafana)**
+
+![Grafana](docs/capturas/07_grafana.png)
+
+---
+
+## 🏗️ Arquitectura
+
+```mermaid
+flowchart LR
+    subgraph Clientes
+        WEB["Web<br/>React + Module Federation"]
+        MOB["App móvil<br/>React Native / Expo"]
+    end
+
+    GW["Gateway Traefik<br/>TLS + WAF (OWASP CRS)"]
+    KC["Keycloak<br/>OIDC / JWT RS256"]
+
+    subgraph Servicios
+        US["user-service<br/>NestJS"]
+        IS["incident-service<br/>Go"]
+    end
+
+    BUS[("NATS JetStream<br/>bus de eventos")]
+
+    subgraph Consumidores
+        TR["triage-service<br/>Go"]
+        AU["audit-service<br/>Go"]
+        NO["notification-service<br/>Go"]
+    end
+
+    PG[("PostgreSQL")]
+    RD[("Redis")]
+    MG[("MongoDB")]
+    S3[("Almacenamiento S3<br/>evidencias")]
+    OBS["OpenTelemetry · Prometheus · Grafana"]
+
+    WEB --> GW
+    MOB --> GW
+    GW --> KC
+    GW --> US
+    GW --> IS
+    US --> KC
+    IS --> PG
+    IS --> S3
+    IS -- outbox --> BUS
+    BUS --> TR
+    BUS --> AU
+    BUS --> NO
+    AU --> MG
+    AU --> RD
+    Servicios -.-> OBS
+    Consumidores -.-> OBS
 ```
-sentineluni/
-├─ frontend/                    React 18 + TypeScript + Webpack 5 (npm workspaces)
-│  ├─ shell/                    host: login con Keycloak (PKCE), layout, PWA (service worker Workbox)
-│  ├─ mfe-incidents/            microfrontend: reporte con evidencia y ciclo de vida
-│  ├─ mfe-notifications/        microfrontend: avisos del SOC
-│  ├─ mfe-audit/                microfrontend: indicadores y bitácora (expone 2 módulos)
-│  └─ shared/                   tipos, cliente del API y componentes comunes
-├─ mobile/                      React Native (Expo SDK 58, Android/iOS): login Keycloak, incidentes, reporte con foto, avisos, bitácora — ver mobile/README.md
-├─ gateway/                     Traefik: traefik.yml, dynamic/routes.yml (rutas) y dynamic/tls.yml
-├─ services/
-│  ├─ user-service/             NestJS + TypeORM + PostgreSQL: valida JWT RS256 de Keycloak (/auth/verify)
-│  └─ incident-service/         Go + PostgreSQL + S3: incidentes, outbox, evidencia
-├─ consumers/
-│  ├─ triage-service/           Go: IncidentCreated → severidad → IncidentTriaged
-│  ├─ notification-service/     Go + PostgreSQL: avisos Alta/Crítica y Resuelto (+Telegram)
-│  └─ audit-service/            Go + MongoDB + Redis: bitácora y estadísticas
-├─ pkg/                         código Go compartido: bus (NATS), obs (métricas/trazas), httpx
-├─ infra/postgres/              una base y un usuario por servicio + pg_hba.conf (TLS obligatorio)
-├─ infra/keycloak/              realm "sentineluni": roles, usuarios y clientes OIDC
-├─ infra/certs/                 script que crea la CA interna y los certificados TLS
-├─ observability/               OTel Collector, Prometheus y dashboard de Grafana
-├─ k8s/                         Kubernetes: manifiestos (kustomize), deploy.ps1 / deploy.sh y guía
-├─ .github/workflows/ci.yml     CI: tests, govulncheck, npm audit, builds e imágenes a GHCR
-├─ docker-compose.yml
-└─ go.mod                       módulo Go de los servicios Go
-```
 
-## Rutas del API Gateway
+| Capa | Tecnologías |
+|---|---|
+| **Frontend web** | React, TypeScript, Webpack 5 Module Federation (shell + microfrontends de incidentes, auditoría y notificaciones) |
+| **App móvil** | React Native, Expo, cámara integrada para evidencias |
+| **Gateway y seguridad** | Traefik, WAF con OWASP Core Rule Set, TLS, Keycloak |
+| **Backend** | NestJS (usuarios y autenticación) y Go (incidentes y consumidores) |
+| **Mensajería** | NATS JetStream con patrón *outbox* |
+| **Datos** | PostgreSQL, Redis, MongoDB, almacenamiento compatible con S3 |
+| **Observabilidad** | OpenTelemetry, Prometheus, Grafana |
+| **Infraestructura** | Docker Compose, Kubernetes, GitHub Actions, GHCR |
 
-| Método | Ruta | Servicio | Acceso |
-|---|---|---|---|
-| GET/POST | `/auth/...` | Keycloak (login, tokens, llaves públicas JWKS) | Público · por HTTPS |
-| POST | `/api/auth/login` | User Service → Keycloak (app móvil y curl) | Público · 10 intentos/min |
-| GET | `/api/incidents` | Incident Service | JWT · el reportante solo ve los suyos |
-| POST | `/api/incidents` (JSON o multipart con `evidence`) | Incident Service | JWT |
-| GET | `/api/incidents/:id/evidence` | Incident Service (S3) | JWT |
-| PATCH | `/api/incidents/:id/status` | Incident Service | JWT · analista/admin |
-| GET | `/api/notifications` · PATCH `/:id/read` | Notification Service | JWT · analista/admin |
-| GET | `/api/audit` · `/api/audit/stats` | Audit Service | JWT · analista/admin |
-| GET | `/api/health/{users,incidents,triage,notifications,audit}` | cada servicio | Público, sin rate limit |
-| GET | `/mfe/{incidents,notifications,audit}/remoteEntry.js` | microfrontends | Público |
+---
 
-Antes de llegar al Gateway, **cada petición pasa por el WAF** (OWASP CRS), que bloquea con 403 los ataques
-comunes. Todas las rutas de `/api` (salvo login y health) tienen rate limiting de **300 peticiones por minuto**.
-El Gateway valida el JWT de Keycloak llamando a `user-service /auth/verify` (*forwardAuth*: firma RS256,
-emisor, audiencia y expiración) y **reemplaza** las cabeceras `X-User` / `X-Role` con la identidad verificada.
+## 🔐 Seguridad aplicada
 
-## Eventos
+- **Identidad:** Keycloak (OIDC, JWT RS256) con roles. Los tests cubren tokens expirados, tokens de otro emisor o audiencia y el ataque de **confusión de algoritmo** (HS256).
+- **Perímetro:** WAF con OWASP CRS y TLS en el gateway.
+- **Mínimo privilegio en Kubernetes:** los pods no montan el token de la service account (`automountServiceAccountToken: false`).
+- **DevSecOps:** el pipeline de CI **bloquea dependencias vulnerables** con `npm audit` y `govulncheck` antes de construir y publicar las imágenes Docker en GHCR. Con este control se detectaron y corrigieron vulnerabilidades reales en `multer`, `body-parser`, OpenTelemetry, `pgx` (inyección SQL), `mongo-driver`, `go-redis`, `x/net` y `compress`.
 
-| Evento | Lo publica | Lo consumen |
-|---|---|---|
-| `IncidentCreated` | Incident Service (vía outbox) | Triage Service, Audit Service |
-| `IncidentTriaged` | Triage Service | Incident Service, Notification Service, Audit Service |
-| `IncidentStatusChanged` | Incident Service (vía outbox) | Notification Service, Audit Service |
+---
 
-- **NATS JetStream** guarda los eventos en disco (stream `SENTINEL`, subjects `sentinel.<Evento>`).
-- Cada consumer tiene un **consumidor durable**: si está caído, los eventos lo esperan.
-- **Transactional Outbox**: el incidente y su evento se guardan en la misma transacción; si el bus
-  está caído, el evento se publica cuando vuelve.
-- **Idempotencia**: `Nats-Msg-Id` descarta duplicados en el bus y los consumers usan el id del evento
-  como clave (la entrega es *at-least-once*).
-- Ciclo de vida: `Nuevo → Clasificado` (automático) `→ En análisis → Resuelto` (y reabrir `Resuelto → En análisis`).
+## 🚀 Cómo ejecutarlo
 
-## Desarrollo sin reconstruir imágenes
+### Con Docker Compose
 
 ```bash
-docker compose up -d                                  # backend completo
-cd frontend && npm install && npm run dev             # shell :4000 + MFEs :4001-4003 (proxy /api → https://localhost)
+git clone https://github.com/rau2022/sentinel-uni.git
+cd sentinel-uni
+cp .env.example .env      # cambia las contraseñas de ejemplo
+docker compose up -d --build
 ```
 
-Pruebas: `go test ./...` · `cd services/user-service && npm test` · `cd frontend && npm run typecheck`.
-
-> La primera compilación de los servicios Go ejecuta `go mod tidy`, que genera `go.sum` (requiere internet).
-
-## Kubernetes
-
-Todo el sistema también se despliega **centralizado en Kubernetes** (namespace `sentineluni`),
-con la misma seguridad (WAF + TLS + Keycloak), réplicas, autorreparación, PVC y NetworkPolicies.
-En Windows con Docker Desktop (Settings → Kubernetes → Enable):
+### En Kubernetes
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File k8s\deploy.ps1      # Linux/macOS/WSL: bash k8s/deploy.sh
+.\k8s\deploy.ps1          # Windows
+```
+```bash
+./k8s/deploy.sh           # Linux / macOS
 ```
 
-Luego abre `https://localhost`. Guía completa, comandos de demostración y solución de problemas:
-[`k8s/README.md`](k8s/README.md).
+### App móvil
+
+```bash
+cd mobile
+cp .env.example .env
+npm install
+npx expo start
+```
+
+Los detalles de configuración están en [`k8s/README.md`](k8s/README.md), [`mobile/README.md`](mobile/README.md) y [`docs/`](docs/).
+
+> 🔑 **Credenciales de demo:** el realm de Keycloak incluye usuarios de prueba (`admin`, `analista`, `usuario`). Son **solo para demostración**; no las uses en producción.
+
+---
+
+## 🗂️ Estructura
+
+```
+├── frontend/        # shell + microfrontends (incidentes, auditoría, notificaciones)
+├── mobile/          # app React Native / Expo
+├── gateway/         # configuración de Traefik
+├── services/        # user-service (NestJS) e incident-service (Go)
+├── consumers/       # triage, audit y notification (Go)
+├── pkg/             # librerías Go compartidas (bus, config, http, observabilidad)
+├── infra/           # Keycloak, Postgres, WAF
+├── observability/   # Prometheus, OpenTelemetry Collector, dashboards de Grafana
+├── k8s/             # manifiestos y scripts de despliegue
+├── docs/            # documentación técnica
+└── .github/         # pipeline de CI/CD
+```
+
+---
+
+## 👥 Equipo
+
+| Integrante | Rol |
+|---|---|
+| Jefferson Rau Zavala ([@rau2022](https://github.com/rau2022)) | **Líder técnico** — arquitectura, desarrollo full stack (web, backend y app móvil), seguridad (Keycloak, WAF, TLS), Kubernetes y pipeline DevSecOps |
+| María Gavino Poma | Documentación y pruebas funcionales |
+| Regina Villacriz Villavicencia | Levantamiento de requisitos y apoyo en diseño de interfaz |
