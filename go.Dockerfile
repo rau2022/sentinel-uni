@@ -1,6 +1,6 @@
 # Imagen de los servicios Go (Incident Service y los Event Consumers).
 # Uso: docker build -f go.Dockerfile --build-arg SERVICE=services/incident-service .
-FROM golang:1.23-alpine AS build
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOFLAGS=-mod=mod
 COPY go.mod go.sum* ./
