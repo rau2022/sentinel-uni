@@ -1,0 +1,284 @@
+# ───────────────────────── CAPA DE DATOS ─────────────────────────
+# StatefulSets con volumen persistente (PVC): los datos sobreviven a reinicios y redespliegues.
+#   postgres  → users_db, incidents_db, notifications_db, keycloak_db (TLS obligatorio)
+#   mongo     → audit_db (bitácora)        redis → contadores de indicadores
+#   nats      → Event Bus (JetStream, TLS) minio → SeaweedFS con API S3 (evidencias)
+# Los nombres de los Services son los mismos que en docker-compose: la configuración y los
+# certificados TLS (SAN DNS:postgres, DNS:nats...) funcionan sin cambios.
+
+# ---------- PostgreSQL ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels: { app.kubernetes.io/name: postgres, sentineluni/tier: datos }
+spec:
+  clusterIP: None            # headless: DNS estable para el StatefulSet
+  selector: { app.kubernetes.io/name: postgres }
+  ports: [{ name: postgres, port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels: { app.kubernetes.io/name: postgres, sentineluni/tier: datos }
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: postgres } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: postgres, sentineluni/tier: datos }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { fsGroup: 70 }          # postgres (alpine) = uid 70: puede leer su llave TLS
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          args:
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/certs/postgres.crt
+            - -c
+            - ssl_key_file=/certs/postgres.key
+            - -c
+            - ssl_min_protocol_version=TLSv1.2
+            - -c
+            - hba_file=/etc/postgresql/pg_hba.conf   # rechaza toda conexión sin TLS
+          env:
+            - { name: POSTGRES_USER, value: postgres }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: sentineluni-env, key: POSTGRES_PASSWORD } }
+            - name: USERS_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: sentineluni-env, key: USERS_DB_PASSWORD } }
+            - name: INCIDENTS_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: sentineluni-env, key: INCIDENTS_DB_PASSWORD } }
+            - name: NOTIFICATIONS_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: sentineluni-env, key: NOTIFICATIONS_DB_PASSWORD } }
+            - name: KEYCLOAK_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: sentineluni-env, key: KEYCLOAK_DB_PASSWORD } }
+          ports: [{ name: postgres, containerPort: 5432 }]
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "postgres"] }
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "postgres"] }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources: { requests: { cpu: 100m, memory: 256Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d/10-init-databases.sh, subPath: init-databases.sh }
+            - { name: init, mountPath: /etc/postgresql/pg_hba.conf, subPath: pg_hba.conf }
+            - { name: certs, mountPath: /certs, readOnly: true }
+      volumes:
+        - name: init
+          configMap: { name: postgres-init }
+        - name: certs
+          secret:
+            secretName: sentineluni-certs
+            items:
+              - { key: postgres.crt, path: postgres.crt, mode: 0444 }
+              - { key: postgres.key, path: postgres.key, mode: 0440 }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 2Gi } }
+---
+# ---------- Redis ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  labels: { app.kubernetes.io/name: redis, sentineluni/tier: datos }
+spec:
+  selector: { app.kubernetes.io/name: redis }
+  ports: [{ name: redis, port: 6379 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  labels: { app.kubernetes.io/name: redis, sentineluni/tier: datos }
+spec:
+  serviceName: redis
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: redis } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: redis, sentineluni/tier: datos }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          imagePullPolicy: IfNotPresent
+          args: ["redis-server", "--appendonly", "yes"]
+          ports: [{ name: redis, containerPort: 6379 }]
+          readinessProbe:
+            exec: { command: ["redis-cli", "ping"] }
+            periodSeconds: 5
+          resources: { requests: { cpu: 50m, memory: 64Mi } }
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 1Gi } }
+---
+# ---------- MongoDB ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo
+  labels: { app.kubernetes.io/name: mongo, sentineluni/tier: datos }
+spec:
+  selector: { app.kubernetes.io/name: mongo }
+  ports: [{ name: mongo, port: 27017 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongo
+  labels: { app.kubernetes.io/name: mongo, sentineluni/tier: datos }
+spec:
+  serviceName: mongo
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: mongo } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mongo, sentineluni/tier: datos }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mongo
+          image: mongo:7
+          imagePullPolicy: IfNotPresent
+          ports: [{ name: mongo, containerPort: 27017 }]
+          readinessProbe:
+            exec: { command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"] }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources: { requests: { cpu: 100m, memory: 256Mi } }
+          volumeMounts: [{ name: data, mountPath: /data/db }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 2Gi } }
+---
+# ---------- NATS JetStream (Event Bus con TLS) ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: nats
+  labels: { app.kubernetes.io/name: nats, sentineluni/tier: datos }
+spec:
+  selector: { app.kubernetes.io/name: nats }
+  ports:
+    - { name: client, port: 4222 }
+    - { name: monitor, port: 8222 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nats
+  labels: { app.kubernetes.io/name: nats, sentineluni/tier: datos }
+spec:
+  serviceName: nats
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: nats } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: nats, sentineluni/tier: datos }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: nats
+          image: nats:2.10-alpine
+          imagePullPolicy: IfNotPresent
+          # TLS obligatorio para los clientes (4222). El monitoreo (8222) queda en HTTP interno.
+          args: ["-js", "-sd", "/data", "-m", "8222", "--tls", "--tlscert", "/certs/nats.crt", "--tlskey", "/certs/nats.key"]
+          ports:
+            - { name: client, containerPort: 4222 }
+            - { name: monitor, containerPort: 8222 }
+          readinessProbe:
+            httpGet: { path: "/healthz?js-enabled-only=true", port: 8222 }
+            periodSeconds: 5
+          resources: { requests: { cpu: 50m, memory: 64Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: certs, mountPath: /certs, readOnly: true }
+      volumes:
+        - name: certs
+          secret:
+            secretName: sentineluni-certs
+            items:
+              - { key: nats.crt, path: nats.crt, mode: 0444 }
+              - { key: nats.key, path: nats.key, mode: 0400 }   # nats-server corre como root
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 1Gi } }
+---
+# ---------- Object Storage S3 (SeaweedFS; el nombre "minio" se mantiene) ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  labels: { app.kubernetes.io/name: minio, sentineluni/tier: datos }
+spec:
+  selector: { app.kubernetes.io/name: minio }
+  ports:
+    - { name: s3, port: 9000 }
+    - { name: filer, port: 8888 }    # explorador de archivos (kubectl port-forward)
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: minio
+  labels: { app.kubernetes.io/name: minio, sentineluni/tier: datos }
+spec:
+  serviceName: minio
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: minio } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: minio, sentineluni/tier: datos }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:4.47
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: S3_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: sentineluni-env, key: MINIO_ROOT_USER } }
+            - name: S3_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: sentineluni-env, key: MINIO_ROOT_PASSWORD } }
+          # Autenticación S3: solo la identidad del Incident Service (credenciales del Secret).
+          command: ["/bin/sh", "-c"]
+          args:
+            - >-
+              printf '{"identities":[{"name":"incident-service","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","List","Tagging","Write"]}]}'
+              "$S3_ACCESS_KEY" "$S3_SECRET_KEY" > /tmp/s3.json &&
+              exec weed server -dir=/data -s3 -s3.port=9000 -ip.bind=0.0.0.0 -s3.config=/tmp/s3.json
+          ports:
+            - { name: s3, containerPort: 9000 }
+            - { name: filer, containerPort: 8888 }
+            - { name: master, containerPort: 9333 }
+          readinessProbe:
+            httpGet: { path: /cluster/status, port: 9333 }
+            periodSeconds: 5
+          resources: { requests: { cpu: 100m, memory: 128Mi } }
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 2Gi } }

@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "SentinelUNI",
+    "slug": "sentineluni",
+    "version": "1.0.0",
+    "scheme": "sentineluni",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#030806",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "pe.edu.uni.sentineluni",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "pe.edu.uni.sentineluni",
+      "adaptiveIcon": {
+        "backgroundColor": "#030806",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "SentinelUNI usa tus fotos para adjuntar evidencia a un incidente.",
+          "cameraPermission": "SentinelUNI usa la cámara para fotografiar la evidencia de un incidente."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "SentinelUNI usa la cámara para tomar fotos de evidencia de incidentes.",
+          "recordAudioAndroid": false
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

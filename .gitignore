@@ -1,0 +1,23 @@
+node_modules/
+dist/
+.env
+*.local.mod
+*.local.sum
+mobile/.expo/
+
+# Kubernetes: certificados exportados por k8s/deploy.ps1
+k8s/.certs/
+# --- Agregado antes de publicar ---
+.env.*
+!.env.example
+*.exe
+build/
+*.apk
+*.aab
+*.pem
+*.key
+*.crt
+*.p12
+*.jks
+*.keystore
+*.log

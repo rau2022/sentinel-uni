@@ -1,0 +1,267 @@
+# ───────────────────────── SEGMENTACIÓN DE RED (Zero Trust) ─────────────────────────
+# Equivale a las redes edge / backend (internal) / ops de docker-compose, pero más fino:
+# se NIEGA todo el tráfico entrante y se permite solo el necesario, servicio por servicio.
+# Nota: Docker Desktop no aplica NetworkPolicies (su red no las soporta); se aplican en clústeres
+# con un CNI compatible (Calico, Cilium, GKE, EKS, AKS...). Los manifiestos quedan listos para eso.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Puerta de entrada: acepta tráfico desde fuera del clúster (LoadBalancer)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-waf
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: waf } }
+  policyTypes: [Ingress]
+  ingress:
+    - {}
+---
+# Solo el WAF (y Prometheus para métricas) llegan al API Gateway
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-traefik
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: waf } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-shell
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: shell } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mfe-incidents
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mfe-incidents } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mfe-notifications
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mfe-notifications } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mfe-audit
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mfe-audit } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+---
+# forwardAuth y login solo desde el Gateway
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-user-service
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: user-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-incident-service
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: incident-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-triage-service
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: triage-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-notification-service
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: notification-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-audit-service
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: audit-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+---
+# Login (vía Gateway) y llaves públicas JWKS (User Service)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: user-service } }
+---
+# Cada servicio con su propia base
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-postgres
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: postgres } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: user-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: incident-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: notification-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: keycloak } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mongo
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mongo } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: audit-service } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: redis } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: audit-service } }
+---
+# Event Bus
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-nats
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: nats } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: incident-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: triage-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: notification-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: audit-service } }
+---
+# Evidencias: solo el Incident Service
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-minio
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: minio } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: incident-service } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-otel-collector
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: otel-collector } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: user-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: incident-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: triage-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: notification-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: audit-service } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-jaeger
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: jaeger } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: otel-collector } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: grafana } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: grafana } }
+---
+# Solo por kubectl port-forward
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-grafana
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: grafana } }
+  policyTypes: [Ingress]
+  ingress: []

@@ -1,0 +1,130 @@
+# ───────────────────────── FRONTEND (Module Federation + PWA) ─────────────────────────
+# Shell (contenedor) + 3 microfrontends, cada uno con su propio Deployment: se despliegan y
+# escalan por separado. 1 réplica cada uno en una laptop; se escalan con kubectl scale (sin estado).
+apiVersion: v1
+kind: Service
+metadata:
+  name: shell
+  labels: { app.kubernetes.io/name: shell, sentineluni/tier: frontend }
+spec:
+  selector: { app.kubernetes.io/name: shell }
+  ports: [{ name: http, port: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shell
+  labels: { app.kubernetes.io/name: shell, sentineluni/tier: frontend }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: shell } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: shell, sentineluni/tier: frontend }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: shell
+          image: sentineluni-shell:latest
+          imagePullPolicy: IfNotPresent
+          ports: [{ name: http, containerPort: 80 }]
+          readinessProbe:
+            httpGet: { path: /, port: 80 }
+            periodSeconds: 5
+          resources: { requests: { cpu: 20m, memory: 16Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mfe-incidents
+  labels: { app.kubernetes.io/name: mfe-incidents, sentineluni/tier: frontend }
+spec:
+  selector: { app.kubernetes.io/name: mfe-incidents }
+  ports: [{ name: http, port: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mfe-incidents
+  labels: { app.kubernetes.io/name: mfe-incidents, sentineluni/tier: frontend }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: mfe-incidents } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mfe-incidents, sentineluni/tier: frontend }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mfe-incidents
+          image: sentineluni-mfe-incidents:latest
+          imagePullPolicy: IfNotPresent
+          ports: [{ name: http, containerPort: 80 }]
+          readinessProbe:
+            httpGet: { path: /, port: 80 }
+            periodSeconds: 5
+          resources: { requests: { cpu: 20m, memory: 16Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mfe-notifications
+  labels: { app.kubernetes.io/name: mfe-notifications, sentineluni/tier: frontend }
+spec:
+  selector: { app.kubernetes.io/name: mfe-notifications }
+  ports: [{ name: http, port: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mfe-notifications
+  labels: { app.kubernetes.io/name: mfe-notifications, sentineluni/tier: frontend }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: mfe-notifications } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mfe-notifications, sentineluni/tier: frontend }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mfe-notifications
+          image: sentineluni-mfe-notifications:latest
+          imagePullPolicy: IfNotPresent
+          ports: [{ name: http, containerPort: 80 }]
+          readinessProbe:
+            httpGet: { path: /, port: 80 }
+            periodSeconds: 5
+          resources: { requests: { cpu: 20m, memory: 16Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mfe-audit
+  labels: { app.kubernetes.io/name: mfe-audit, sentineluni/tier: frontend }
+spec:
+  selector: { app.kubernetes.io/name: mfe-audit }
+  ports: [{ name: http, port: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mfe-audit
+  labels: { app.kubernetes.io/name: mfe-audit, sentineluni/tier: frontend }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: mfe-audit } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mfe-audit, sentineluni/tier: frontend }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mfe-audit
+          image: sentineluni-mfe-audit:latest
+          imagePullPolicy: IfNotPresent
+          ports: [{ name: http, containerPort: 80 }]
+          readinessProbe:
+            httpGet: { path: /, port: 80 }
+            periodSeconds: 5
+          resources: { requests: { cpu: 20m, memory: 16Mi } }

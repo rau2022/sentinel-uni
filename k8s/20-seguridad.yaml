@@ -1,0 +1,155 @@
+# ───────────────────────── CAPA DE SEGURIDAD ─────────────────────────
+#   navegador / app móvil ──TLS──▶ WAF (ModSecurity + OWASP CRS) ──TLS──▶ Traefik ──TLS──▶ Keycloak
+# El WAF es el ÚNICO Service de tipo LoadBalancer: la única puerta de entrada al clúster.
+# En Docker Desktop un LoadBalancer se publica en localhost → https://localhost
+
+# ---------- Keycloak (identidad: login, usuarios, roles, JWT RS256) ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  labels: { app.kubernetes.io/name: keycloak, sentineluni/tier: seguridad }
+spec:
+  selector: { app.kubernetes.io/name: keycloak }
+  ports: [{ name: https, port: 8443 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels: { app.kubernetes.io/name: keycloak, sentineluni/tier: seguridad }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: keycloak } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: keycloak, sentineluni/tier: seguridad }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { fsGroup: 1000 }        # Keycloak corre como uid 1000: puede leer su llave TLS
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.4
+          imagePullPolicy: IfNotPresent
+          args: ["start", "--import-realm"]
+          env:
+            - { name: KC_DB, value: postgres }
+            - { name: KC_DB_URL, value: "jdbc:postgresql://postgres:5432/keycloak_db?sslmode=verify-full&sslrootcert=/certs/ca.crt" }
+            - { name: KC_DB_USERNAME, value: keycloak_svc }
+            - name: KC_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: sentineluni-env, key: KEYCLOAK_DB_PASSWORD } }
+            - { name: KC_HOSTNAME, value: "https://localhost/auth" }   # URL pública = emisor (iss) de los tokens
+            - { name: KC_HTTP_RELATIVE_PATH, value: /auth }
+            - { name: KC_PROXY_HEADERS, value: xforwarded }
+            - { name: KC_HTTP_ENABLED, value: "false" }               # solo HTTPS
+            - { name: KC_HTTPS_CERTIFICATE_FILE, value: /certs/keycloak.crt }
+            - { name: KC_HTTPS_CERTIFICATE_KEY_FILE, value: /certs/keycloak.key }
+            - { name: KC_HEALTH_ENABLED, value: "true" }
+            - { name: KC_METRICS_ENABLED, value: "true" }
+            - { name: KC_BOOTSTRAP_ADMIN_USERNAME, value: kcadmin }
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: sentineluni-env, key: KEYCLOAK_ADMIN_PASSWORD } }
+          ports: [{ name: https, containerPort: 8443 }]
+          startupProbe:                 # el primer arranque (importar el realm) tarda 1-2 minutos
+            tcpSocket: { port: 8443 }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: { port: 8443 }
+            periodSeconds: 10
+          resources: { requests: { cpu: 250m, memory: 512Mi } }
+          volumeMounts:
+            - { name: realm, mountPath: /opt/keycloak/data/import, readOnly: true }
+            - { name: theme, mountPath: /opt/keycloak/themes/sentineluni, readOnly: true }
+            - { name: certs, mountPath: /certs, readOnly: true }
+      volumes:
+        - name: realm
+          configMap: { name: keycloak-realm }
+        - name: theme                   # tema de login "consola CRT" (infra/keycloak/themes/sentineluni)
+          configMap:
+            name: keycloak-theme
+            items:
+              - { key: theme.properties, path: login/theme.properties }
+              - { key: sentineluni.css, path: login/resources/css/sentineluni.css }
+              - { key: vt323.woff2, path: login/resources/fonts/vt323.woff2 }
+              - { key: plex-mono-400.woff2, path: login/resources/fonts/plex-mono-400.woff2 }
+              - { key: plex-mono-600.woff2, path: login/resources/fonts/plex-mono-600.woff2 }
+        - name: certs
+          secret:
+            secretName: sentineluni-certs
+            items:
+              - { key: ca.crt, path: ca.crt, mode: 0444 }
+              - { key: keycloak.crt, path: keycloak.crt, mode: 0444 }
+              - { key: keycloak.key, path: keycloak.key, mode: 0440 }
+---
+# ---------- WAF: ModSecurity + OWASP Core Rule Set ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: waf
+  labels: { app.kubernetes.io/name: waf, sentineluni/tier: seguridad }
+spec:
+  type: LoadBalancer            # Docker Desktop lo publica en localhost:80 y localhost:443
+  selector: { app.kubernetes.io/name: waf }
+  ports:
+    - { name: http, port: 80, targetPort: 8080 }     # se redirige a HTTPS
+    - { name: https, port: 443, targetPort: 8443 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: waf
+  labels: { app.kubernetes.io/name: waf, sentineluni/tier: seguridad }
+spec:
+  replicas: 1                   # en un clúster con más recursos: kubectl scale ... --replicas=2
+  selector: { matchLabels: { app.kubernetes.io/name: waf } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: waf, sentineluni/tier: seguridad }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { fsGroup: 101 }         # nginx (ModSecurity) corre como uid 101
+      containers:
+        - name: waf
+          image: owasp/modsecurity-crs:nginx-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: SERVER_NAME, value: localhost }
+            - { name: PORT, value: "8080" }
+            - { name: SSL_PORT, value: "8443" }
+            - { name: SSL_CERT_FILE, value: /certs/waf.crt }
+            - { name: SSL_CERT_KEY_FILE, value: /certs/waf.key }
+            - { name: NGINX_ALWAYS_TLS_REDIRECT, value: "on" }
+            - { name: BACKEND, value: "https://traefik:443" }           # TLS WAF → API Gateway
+            - { name: MODSEC_RULE_ENGINE, value: "On" }                 # On = bloquea
+            - { name: BLOCKING_PARANOIA, value: "1" }
+            - { name: DETECTION_PARANOIA, value: "1" }
+            - { name: ANOMALY_INBOUND, value: "5" }
+            - { name: ANOMALY_OUTBOUND, value: "4" }
+            - { name: ALLOWED_METHODS, value: "GET HEAD POST OPTIONS PATCH" }
+            - { name: MODSEC_REQ_BODY_LIMIT, value: "6291456" }          # 6 MB (evidencia hasta 5 MB)
+            - { name: MODSEC_AUDIT_LOG_FORMAT, value: JSON }
+            - { name: MODSEC_AUDIT_ENGINE, value: RelevantOnly }
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: https, containerPort: 8443 }
+          readinessProbe:
+            tcpSocket: { port: 8443 }
+            periodSeconds: 5
+          resources: { requests: { cpu: 100m, memory: 128Mi } }
+          volumeMounts:
+            - { name: certs, mountPath: /certs, readOnly: true }
+            - name: exclusions
+              mountPath: /etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
+              subPath: REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
+              readOnly: true
+      volumes:
+        - name: exclusions
+          configMap: { name: waf-exclusions }
+        - name: certs
+          secret:
+            secretName: sentineluni-certs
+            items:
+              - { key: ca.crt, path: ca.crt, mode: 0444 }
+              - { key: waf.crt, path: waf.crt, mode: 0444 }
+              - { key: waf.key, path: waf.key, mode: 0440 }

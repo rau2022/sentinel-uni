@@ -1,0 +1,11 @@
+# SentinelUNI en Kubernetes: TODO el sistema centralizado en un solo namespace.
+# Las etiquetas de Pod Security dejan correr las imágenes oficiales (WAF, Keycloak, PostgreSQL...)
+# y avisan ("warn") de lo que no cumpliría el perfil "restricted".
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sentineluni
+  labels:
+    app.kubernetes.io/part-of: sentineluni
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
